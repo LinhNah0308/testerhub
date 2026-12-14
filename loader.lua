@@ -23,6 +23,7 @@ local FORCE_MELEE_TIME = tonumber(ATK.ForceMeleeTime) or 3.5
 local STOP_ATTACK = ATK.StopAttack == true
 local STOP_ATTACK_HP = tonumber(ATK.StopAttackAtHealth) or 20
 local FAST_ATTACK = ATK.FastAttack == true
+local AUTO_SWITCH = ATK.AutoSwitchWeapons == true
 
 local USKILL = S.UseSkillSetting and S.UseSkillSetting.LowHealthTargetCondition or {}
 local LOW_HP_ENABLE = USKILL.Enable == true
@@ -57,7 +58,7 @@ end
 local function saveTotalBounty(val) if writefile then pcall(writefile, FILE_BOUNTY, tostring(val)) end end
 
 local lastForceMelee, originalWeapon, lowHpDelayStart, lastWebhookTime = 0, nil, 0, 0
-local lastHakiTime, lastRaceTime = 0, 0
+local lastHakiTime, lastRaceTime, lastWeaponSwitch = 0, 0, 0
 
 local function num(v, default)
     local n = tonumber(v)
@@ -94,7 +95,8 @@ local Camera = workspace.CurrentCamera
 local LocalPlayer = Players.LocalPlayer
 
 local currentTween, flyBV, lastClick, targetLock, targetSince = nil, nil, 0, nil, 0
-local killedCache, lastBounty = {}, 0
+local killedCache, lastBounty = {}, nil
+local skipTargets = {}
 local lastServerHop, hopFailCount = 0, 0
 local sessionStart = tick()
 local currentTargetName = "None"
@@ -117,9 +119,6 @@ local function getCurrentBounty()
     local data = player:FindFirstChild("Data")
     if data and data:FindFirstChild("Bounty") then return data.Bounty.Value end
     
-    local attrBounty = player:GetAttribute("Bounty")
-    if attrBounty then return attrBounty end
-
     for _, v in pairs(player:GetDescendants()) do
         if (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Name == "Bounty" then
             return v.Value
@@ -192,9 +191,9 @@ local function smoothTween(targetPos, speed)
     
     local startPos = hrp.Position
     local distance = (startPos - targetPos).Magnitude
-    if distance < 2 then return end
+    if distance < 5 then return end
     
-    local steps = math.ceil(distance / 12.5)
+    local steps = math.ceil(distance / 15)
     local currentStep = 0
     
     local connection
@@ -324,24 +323,23 @@ local function isSword(t) return (t.ToolTip and t.ToolTip:lower():find("sword"))
 local function isFruit(t) return t.Name:lower():find("fruit") or t:GetAttribute("FruitId") end
 
 local function autoHaki()
-    if tick() - lastHakiTime > 2 then 
-        lastHakiTime = tick()
-        pressKey("J", 0.1) 
-    end
+    if tick() - lastHakiTime > 2 then lastHakiTime = tick(); pressKey("J", 0.1) end
 end
 
 local function autoRace()
     if not RACE_ENABLE then return end
-    if tick() - lastRaceTime > 3 then
-        lastRaceTime = tick()
-        pressKey("Y", 0.1)
-    end
+    if tick() - lastRaceTime > 3 then lastRaceTime = tick(); pressKey("Y", 0.1) end
 end
 
 local function autoEquipWeapon()
     local char, hum = getChar(), getHum(); if not char or not hum then return end
+    
+    local now = tick()
+    if tick() - lastWeaponSwitch < 3 then return end
+    lastWeaponSwitch = now
+    
     local weaponOrder = {"Melee", "Blox Fruit", "Sword", "Gun"}
-    local targetWeapon = nil
+    local availableWeapons = {}
     
     for _, weaponType in ipairs(weaponOrder) do
         local cfg = S.Weapons[weaponType]
@@ -357,20 +355,35 @@ local function autoEquipWeapon()
                             elseif weaponType == "Sword" and isSword(tool) then isMatch = true
                             elseif weaponType == "Blox Fruit" and isFruit(tool) then isMatch = true end
                             
-                            if isMatch then targetWeapon = tool; break end
+                            if isMatch then table.insert(availableWeapons, tool) end
                         end
                     end
                 end
-                if targetWeapon then break end
             end
         end
-        if targetWeapon then break end
     end
     
-    if targetWeapon and getTool() ~= targetWeapon then
-        if targetWeapon.Parent ~= char then
-            hum:EquipTool(targetWeapon)
+    if #availableWeapons == 0 then return end
+    local currentTool = getTool()
+    local targetWeapon = nil
+    
+    if AUTO_SWITCH then
+        if currentTool then
+            for i, v in ipairs(availableWeapons) do
+                if v == currentTool then
+                    targetWeapon = availableWeapons[(i % #availableWeapons) + 1]
+                    break
+                end
+            end
         end
+        if not targetWeapon then targetWeapon = availableWeapons[1] end
+    else
+        if currentTool and table.find(availableWeapons, currentTool) then return end
+        targetWeapon = availableWeapons[1]
+    end
+    
+    if targetWeapon and currentTool ~= targetWeapon then
+        if targetWeapon.Parent ~= char then hum:EquipTool(targetWeapon) end
     end
 end
 
@@ -382,29 +395,6 @@ local function clickAllowed()
     if M["Click Sword"] and isSword(t) then return true end
     if M["Click Fruit"] and isFruit(t) then return true end
     return false
-end
-
-local function applyHitboxToTarget(tChar)
-    local hrp = tChar:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    
-    local sphere = hrp:FindFirstChild("AutoBountyHitbox")
-    if not sphere then
-        sphere = Instance.new("Part")
-        sphere.Name = "AutoBountyHitbox"
-        sphere.Shape = Enum.PartType.Ball
-        sphere.Size = Vector3.new(25, 25, 25) 
-        sphere.Transparency = 1
-        sphere.CanCollide = false
-        sphere.CanQuery = false
-        sphere.Massless = true
-        
-        local weld = Instance.new("WeldConstraint")
-        weld.Part0 = hrp
-        weld.Part1 = sphere
-        weld.Parent = sphere
-        sphere.Parent = hrp
-    end
 end
 
 local function isEnemy(p)
@@ -432,8 +422,10 @@ end
 local function getNearestEnemy()
     local myHRP = getHRP(); if not myHRP then return nil end
     local best, bestDist = nil, math.huge
+    local now = tick()
+    
     for _, p in ipairs(Players:GetPlayers()) do
-        if isEnemy(p) then
+        if isEnemy(p) and (not skipTargets[p] or now > skipTargets[p]) then
             local h = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
             if h then
                 local d = (h.Position - myHRP.Position).Magnitude
@@ -511,49 +503,30 @@ local function initiateHop()
     end)
 end
 
-local function isCharPart(part)
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr.Character and part:IsDescendantOf(plr.Character) then return true end
-    end
-    return false
-end
-
-task.spawn(function()
-    task.wait(2)
-    while true do
-        pcall(function()
-            for _, obj in ipairs(workspace:GetDescendants()) do
-                if obj:IsA("BasePart") and not isCharPart(obj) then
-                    obj.Transparency = 1; obj.CanCollide = true
-                elseif (obj:IsA("ParticleEmitter") or obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles")) and not isCharPart(obj) then
-                    obj.Enabled = false
-                end
-            end
-        end)
-        task.wait(5)
-    end
-end)
-
+-- Vòng lặp theo dõi Bounty (Bounty Earned)
 task.spawn(function()
     lastBounty = getCurrentBounty()
     while task.wait(0.5) do
         pcall(function()
             local currentBounty = getCurrentBounty()
-            local diff = currentBounty - lastBounty
-            
-            if diff > 0 then
-                totalBounty = totalBounty + diff
-                saveTotalBounty(totalBounty)
-                sendWebhook("KILL", currentTargetName, diff, currentBounty)
-            elseif diff < 0 then
-                sendWebhook("DEATH", currentTargetName, diff, currentBounty)
+            if lastBounty == nil then
+                lastBounty = currentBounty
+            else
+                local diff = currentBounty - lastBounty
+                if diff > 0 then
+                    totalBounty = totalBounty + diff
+                    saveTotalBounty(totalBounty)
+                    sendWebhook("KILL", currentTargetName, diff, currentBounty)
+                elseif diff < 0 then
+                    sendWebhook("DEATH", currentTargetName, diff, currentBounty)
+                end
+                lastBounty = currentBounty
             end
-            
-            lastBounty = currentBounty
         end)
     end
 end)
 
+-- Vòng lặp Auto Aim
 pcall(function() RunService:UnbindFromRenderStep("BountyAutoAim") end)
 RunService:BindToRenderStep("BountyAutoAim", Enum.RenderPriority.Camera.Value + 1, function()
     if not targetLock or not targetLock.Character then return end
@@ -570,6 +543,7 @@ RunService:BindToRenderStep("BountyAutoAim", Enum.RenderPriority.Camera.Value + 
     Camera.CFrame = Camera.CFrame:Lerp(targetCF, 0.4) 
 end)
 
+-- Vòng lặp chính (Combat & TP Bypass)
 task.spawn(function()
     while task.wait(0.1) do
         pcall(function()
@@ -618,7 +592,7 @@ task.spawn(function()
             end
 
             autoHaki()
-            autoRace()  -- GỌI HÀM AUTO RACE Ở ĐÂY
+            autoRace()
             autoEquipWeapon()
 
             local target = (targetLock and targetLock.Character and targetLock.Character:FindFirstChild("HumanoidRootPart") and targetLock) or getNearestEnemy()
@@ -631,19 +605,42 @@ task.spawn(function()
                 end
                 return 
             end
-            if (tick() - targetSince) > TIME_TO_KILL then targetLock = nil; stopTween(); currentTargetName = "None"; return end
+            
+            if (tick() - targetSince) > TIME_TO_KILL then 
+                skipTargets[target] = tick() + 15
+                targetLock = nil; stopTween(); currentTargetName = "None"; return 
+            end
 
             local tChar = target.Character
             local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
             local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
             if not tHRP or not tHum then targetLock = nil; currentTargetName = "None"; return end
 
-            applyHitboxToTarget(tChar)
-
             local myHRP = getHRP()
             if not myHRP then return end
             
             local distToTarget = (myHRP.Position - tHRP.Position).Magnitude
+
+            -- TP BYPASS (Dịch chuyển tức thời nếu khác đảo và không trong combat)
+            if distToTarget > 500 then
+                local pg = LocalPlayer:FindFirstChild("PlayerGui")
+                local inCombat = false
+                if pg then
+                    for _, v in ipairs(pg:GetDescendants()) do
+                        if v:IsA("TextLabel") and v.Visible and v.Text ~= "" then
+                            if v.Text:lower():find("in combat") then inCombat = true; break end
+                        end
+                    end
+                end
+                
+                if not inCombat then
+                    myHRP.CFrame = tHRP.CFrame + Vector3.new(0, 30, 0)
+                    task.wait(0.2)
+                    hum.Health = 0 -- Reset char để hồi sinh ở đảo địch
+                    task.wait(5)
+                    return
+                end
+            end
 
             if DODGE_SKILL and (tick() - lastDodgeTime > 1.5) then
                 local isCasting = false
@@ -763,6 +760,7 @@ task.spawn(function()
     end
 end)
 
+-- UI SETUP
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "TesterAutoBountyUI"
 screenGui.ResetOnSpawn = false
@@ -893,4 +891,4 @@ task.spawn(function()
     end
 end)
 
-print("[AutoBounty] Brain Loaded (Race V3/V4 Fixed, Melee Clean)")
+print("[AutoBounty] Brain Loaded (Fix Lag, TP Bypass, AutoSwitch, Blacklist)")
