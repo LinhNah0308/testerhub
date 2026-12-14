@@ -2,8 +2,8 @@ local BRAIN_URL = "https://raw.githubusercontent.com/LinhNah0308/testerhub/main/
 
 pcall(function()
     game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "W-azure Auto Bounty",
-        Text = "Đang tải hệ thống...",
+        Title = "Tester Auto Bounty",
+        Text = "Dang tai he thong...",
         Duration = 3
     })
 end)
@@ -15,15 +15,13 @@ end)
 if success and code and code ~= "" then
     local execSuccess, execErr = pcall(function()
         local func = loadstring(code)
-        if not func then error("Code không hợp lệ hoặc bị lỗi cú pháp!") end
+        if not func then error("Code khong hop le hoac sai cu phap!") end
         func()
     end)
     
     if not execSuccess then
-        warn("[AutoBounty] Lỗi bên trong Brain: " .. tostring(execErr))
-        game.Players.LocalPlayer:Kick("Lỗi Brain: " .. tostring(execErr))
+        warn("[AutoBounty] Loi Brain: " .. tostring(execErr))
     end
 else
-    warn("[AutoBounty] Lỗi tải file từ GitHub: " .. tostring(code))
-    game.Players.LocalPlayer:Kick("Không thể tải Brain từ GitHub. Hãy kiểm tra lại Link Raw!")
+    warn("[AutoBounty] Loi tai file tu GitHub: " .. tostring(code))
 end
