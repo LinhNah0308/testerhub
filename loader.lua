@@ -59,6 +59,7 @@ local function saveTotalBounty(val) if writefile then pcall(writefile, FILE_BOUN
 
 local lastForceMelee, originalWeapon, lowHpDelayStart, lastWebhookTime = 0, nil, 0, 0
 local lastHakiTime, lastRaceTime, lastWeaponSwitch = 0, 0, 0
+local lastTeamCheck = 0
 
 local function num(v, default)
     local n = tonumber(v)
@@ -114,19 +115,37 @@ local pvpCache = {}
 local lastPvpCacheUpdate = 0
 local lastSkillTime = 0
 
+-- =========================================================
+-- HÀM QUÉT SIÊU CẤP TÌM CURRENT BOUNTY (FIX 100%)
+-- =========================================================
 local function getCurrentBounty()
     local player = LocalPlayer
+    
+    -- 1. Kiểm tra leaderstats (Cách chuẩn nhất)
     local ls = player:FindFirstChild("leaderstats")
-    if ls and ls:FindFirstChild("Bounty") then return ls.Bounty.Value end
+    if ls then
+        local b = ls:FindFirstChild("Bounty") or ls:FindFirstChild("bounty")
+        if b and (b:IsA("IntValue") or b:IsA("NumberValue")) then return b.Value end
+    end
     
+    -- 2. Kiểm tra trong Data (Một số bản update mới)
     local data = player:FindFirstChild("Data")
-    if data and data:FindFirstChild("Bounty") then return data.Bounty.Value end
+    if data then
+        local b = data:FindFirstChild("Bounty") or data:FindFirstChild("bounty")
+        if b and (b:IsA("IntValue") or b:IsA("NumberValue")) then return b.Value end
+    end
     
+    -- 3. Kiểm tra Attribute (Nếu game lưu dưới dạng thuộc tính)
+    local attrBounty = player:GetAttribute("Bounty") or player:GetAttribute("bounty")
+    if attrBounty then return attrBounty end
+    
+    -- 4. Quét toàn bộ Descendants (Tìm mọi thứ có chữ Bounty)
     for _, v in pairs(player:GetDescendants()) do
-        if (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Name == "Bounty" then
+        if (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Name:lower():find("bounty") then
             return v.Value
         end
     end
+    
     return 0
 end
 
@@ -251,6 +270,44 @@ local function teamMatch(strA, strB)
     if not strA or not strB then return false end
     strA = strA:lower(); strB = strB:lower()
     return strA:find(strB) ~= nil or strB:find(strA) ~= nil
+end
+
+local function autoChooseTeam()
+    local myTeamAttr = LocalPlayer:GetAttribute("Team")
+    if myTeamAttr and myTeamAttr ~= "" then return end 
+    
+    if tick() - lastTeamCheck < 3 then return end
+    lastTeamCheck = tick()
+    
+    local targetTeamName = (MY_TEAM_CFG == "marine") and "marine" or "pirate"
+    local npcToClick = nil
+    
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if (obj:IsA("Model") or obj:IsA("BasePart")) and obj.Name:lower():find(targetTeamName) then
+            local clickDetector = obj:FindFirstChildOfClass("ClickDetector")
+            if clickDetector then
+                npcToClick = clickDetector
+                break
+            end
+        end
+    end
+    
+    if npcToClick then
+        local hrp = getHRP()
+        if hrp and npcToClick.Parent then
+            hrp.CFrame = npcToClick.Parent.CFrame + Vector3.new(0, 3, 0)
+            task.wait(0.5)
+            pcall(function()
+                if fireclickdetector then
+                    fireclickdetector(npcToClick)
+                else
+                    for _, conn in pairs(getconnections(npcToClick.MouseClick)) do
+                        conn:Fire()
+                    end
+                end
+            end)
+        end
+    end
 end
 
 local function isCombat()
@@ -491,7 +548,6 @@ local function doSafeZone()
     return false
 end
 
--- Hàm Bypass TP 100%
 local function executeBypass(targetPos)
     local hum = getHum()
     local hrp = getHRP()
@@ -499,22 +555,23 @@ local function executeBypass(targetPos)
     
     stopTween()
     
-    -- 1. TP 2 lần nodelay tới đảo
-    hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 5, 0))
-    hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 5, 0))
-    
-    -- 2. Reset nhân vật ngay lập tức
+    local bypassPos = targetPos + Vector3.new(0, 50, 0)
+    hrp.CFrame = CFrame.new(bypassPos)
     hum.Health = 0
     
-    -- 3. TP liên tục trong lúc hồi sinh để ép load map mới
     local startT = tick()
-    while tick() - startT < 4 do
+    local heartbeatConn
+    
+    heartbeatConn = RunService.Heartbeat:Connect(function()
         local newHrp = getHRP()
         if newHrp then
-            newHrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 5, 0))
+            newHrp.CFrame = CFrame.new(bypassPos)
         end
-        task.wait(0.05)
-    end
+        
+        if tick() - startT > 4 then
+            if heartbeatConn then heartbeatConn:Disconnect() end
+        end
+    end)
 end
 
 local function initiateHop()
@@ -545,7 +602,10 @@ local function initiateHop()
 end
 
 task.spawn(function()
+    task.wait(2) -- Đợi game load dữ liệu
     lastBounty = getCurrentBounty()
+    print("[AutoBounty] Initial Bounty Loaded:", lastBounty)
+    
     while task.wait(0.5) do
         pcall(function()
             local currentBounty = getCurrentBounty()
@@ -585,6 +645,11 @@ end)
 task.spawn(function()
     while task.wait(0.1) do
         pcall(function()
+            autoChooseTeam()
+            if not LocalPlayer:GetAttribute("Team") or LocalPlayer:GetAttribute("Team") == "" then
+                return
+            end
+            
             local char, hum = getChar(), getHum()
             if not char or not hum or hum.Health <= 0 then targetLock = nil; stopTween(); currentTargetName = "None"; return end
             
@@ -659,7 +724,6 @@ task.spawn(function()
             
             local distToTarget = (myHRP.Position - tHRP.Position).Magnitude
 
-            -- KÍCH HOẠT TP BYPASS
             if distToTarget > 500 then
                 if not isCombat() then
                     executeBypass(tHRP.Position)
@@ -902,6 +966,7 @@ end)
 
 task.spawn(function()
     while screenGui.Parent do
+        -- Cập nhật UI liên tục
         local currentB = getCurrentBounty()
         
         local elapsedSec = math.floor(tick() - sessionStart)
@@ -912,8 +977,8 @@ task.spawn(function()
         targetLabel.Text = "Target: " .. currentTargetName
         timeLabel.Text = "Client Time Elapsed: " .. timeStr
         
-        task.wait(0.5)
+        task.wait(0.2)
     end
 end)
 
-print("[AutoBounty] Brain Loaded (TP Bypass Optimized 100%)")
+print("[AutoBounty] Brain Loaded (Deep Scan Bounty Fixed)")
