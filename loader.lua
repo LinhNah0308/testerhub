@@ -21,7 +21,7 @@ local ATK = S.AttackSetting or {}
 local FORCE_MELEE = ATK.ForceMelee == true
 local FORCE_MELEE_TIME = tonumber(ATK.ForceMeleeTime) or 3.5
 local STOP_ATTACK = ATK.StopAttack == true
-local STOP_ATTACK_HP = tonumber(ATK.StopAttackAtHealth) or 20
+local STOP_ATTACK_HP = tonumber(ATK.StopAttackAtHealth) or 75
 local FAST_ATTACK = ATK.FastAttack == true
 local AUTO_SWITCH = ATK.AutoSwitchWeapons == true
 
@@ -68,7 +68,7 @@ end
 
 local SZ_ENABLE = S.SafeZone and S.SafeZone.Enable == true
 local SZ_LOW_HP = S.SafeZone and num(S.SafeZone.LowHealth, 4500) or 4500
-local SZ_TP_Y = S.SafeZone and num(S.SafeZone["Teleport Y"], 1500) or 1500
+local SZ_TP_Y = S.SafeZone and num(S.SafeZone["Teleport Y"], 8000) or 8000
 local RS_CFG = S["Use random skill if player target low health"] or {}
 local RS_ENABLE = RS_CFG.Enabled == true
 local RS_LOW_HP = num(RS_CFG["Low Health"] or RS_CFG.LowHealth, 4000)
@@ -79,7 +79,10 @@ local USE_NUMBER = S["Method Use Skill"] and S["Method Use Skill"]["Use Number"]
 local SPAM_DASH = S["Spam Dash"] == true
 local DODGE_SKILL = S["Dodge Skill Player"] == true
 local USE_SKILL_FAST = S["Use Skill Fast"] == true
-local RACE_ENABLE = S["Race V4"] and S["Race V4"].Enable == true
+
+local RACE_V3_ENABLE = S["Race V3"] and S["Race V3"].Enable == true
+local RACE_V4_ENABLE = S["Race V4"] and S["Race V4"].Enable == true
+local RACE_ENABLE = RACE_V3_ENABLE or RACE_V4_ENABLE
 
 local REGION_CODE = {
     ["Singapore"] = "sg", ["United States"] = "us", ["Netherlands"] = "nl",
@@ -248,6 +251,18 @@ local function teamMatch(strA, strB)
     if not strA or not strB then return false end
     strA = strA:lower(); strB = strB:lower()
     return strA:find(strB) ~= nil or strB:find(strA) ~= nil
+end
+
+local function isCombat()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if pg then
+        for _, v in ipairs(pg:GetDescendants()) do
+            if v:IsA("TextLabel") and v.Visible and v.Text ~= "" then
+                if v.Text:lower():find("in combat") then return true end
+            end
+        end
+    end
+    return false
 end
 
 local function enablePvP()
@@ -476,6 +491,32 @@ local function doSafeZone()
     return false
 end
 
+-- Hàm Bypass TP 100%
+local function executeBypass(targetPos)
+    local hum = getHum()
+    local hrp = getHRP()
+    if not hum or not hrp then return end
+    
+    stopTween()
+    
+    -- 1. TP 2 lần nodelay tới đảo
+    hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 5, 0))
+    hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 5, 0))
+    
+    -- 2. Reset nhân vật ngay lập tức
+    hum.Health = 0
+    
+    -- 3. TP liên tục trong lúc hồi sinh để ép load map mới
+    local startT = tick()
+    while tick() - startT < 4 do
+        local newHrp = getHRP()
+        if newHrp then
+            newHrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 5, 0))
+        end
+        task.wait(0.05)
+    end
+end
+
 local function initiateHop()
     if not getHRP() then return end
     stopTween()
@@ -503,7 +544,6 @@ local function initiateHop()
     end)
 end
 
--- Vòng lặp theo dõi Bounty (Bounty Earned)
 task.spawn(function()
     lastBounty = getCurrentBounty()
     while task.wait(0.5) do
@@ -526,7 +566,6 @@ task.spawn(function()
     end
 end)
 
--- Vòng lặp Auto Aim
 pcall(function() RunService:UnbindFromRenderStep("BountyAutoAim") end)
 RunService:BindToRenderStep("BountyAutoAim", Enum.RenderPriority.Camera.Value + 1, function()
     if not targetLock or not targetLock.Character then return end
@@ -543,7 +582,6 @@ RunService:BindToRenderStep("BountyAutoAim", Enum.RenderPriority.Camera.Value + 
     Camera.CFrame = Camera.CFrame:Lerp(targetCF, 0.4) 
 end)
 
--- Vòng lặp chính (Combat & TP Bypass)
 task.spawn(function()
     while task.wait(0.1) do
         pcall(function()
@@ -621,23 +659,10 @@ task.spawn(function()
             
             local distToTarget = (myHRP.Position - tHRP.Position).Magnitude
 
-            -- TP BYPASS (Dịch chuyển tức thời nếu khác đảo và không trong combat)
+            -- KÍCH HOẠT TP BYPASS
             if distToTarget > 500 then
-                local pg = LocalPlayer:FindFirstChild("PlayerGui")
-                local inCombat = false
-                if pg then
-                    for _, v in ipairs(pg:GetDescendants()) do
-                        if v:IsA("TextLabel") and v.Visible and v.Text ~= "" then
-                            if v.Text:lower():find("in combat") then inCombat = true; break end
-                        end
-                    end
-                end
-                
-                if not inCombat then
-                    myHRP.CFrame = tHRP.CFrame + Vector3.new(0, 30, 0)
-                    task.wait(0.2)
-                    hum.Health = 0 -- Reset char để hồi sinh ở đảo địch
-                    task.wait(5)
+                if not isCombat() then
+                    executeBypass(tHRP.Position)
                     return
                 end
             end
@@ -891,4 +916,4 @@ task.spawn(function()
     end
 end)
 
-print("[AutoBounty] Brain Loaded (Fix Lag, TP Bypass, AutoSwitch, Blacklist)")
+print("[AutoBounty] Brain Loaded (TP Bypass Optimized 100%)")
