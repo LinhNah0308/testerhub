@@ -56,8 +56,8 @@ if isfile and isfile(FILE_BOUNTY) then
 end
 local function saveTotalBounty(val) if writefile then pcall(writefile, FILE_BOUNTY, tostring(val)) end end
 
-local lastForceMelee, originalWeapon, lowHpDelayStart, lastWebhookTime, lastHakiTime = 0, nil, 0, 0, 0
-local lastHitboxCheck = 0
+local lastForceMelee, originalWeapon, lowHpDelayStart, lastWebhookTime = 0, nil, 0, 0
+local lastHakiTime, lastRaceTime = 0, 0
 
 local function num(v, default)
     local n = tonumber(v)
@@ -109,39 +109,24 @@ local pvpCache = {}
 local lastPvpCacheUpdate = 0
 local lastSkillTime = 0
 
--- ==========================================
--- HÀM DEEP SCAN: TÌM BOUNTY TRONG MỌI NGÓC NGÁCH
--- ==========================================
 local function getCurrentBounty()
     local player = LocalPlayer
-    
-    -- 1. Check leaderstats (Cách cũ)
     local ls = player:FindFirstChild("leaderstats")
     if ls and ls:FindFirstChild("Bounty") then return ls.Bounty.Value end
     
-    -- 2. Check folder Data (Cách mới của Blox Fruits)
     local data = player:FindFirstChild("Data")
     if data and data:FindFirstChild("Bounty") then return data.Bounty.Value end
     
-    -- 3. Check folder Stats
-    local stats = player:FindFirstChild("Stats")
-    if stats and stats:FindFirstChild("Bounty") then return stats.Bounty.Value end
-
-    -- 4. Check Attributes (Lưu trên Player)
     local attrBounty = player:GetAttribute("Bounty")
     if attrBounty then return attrBounty end
 
-    -- 5. Deep Scan toàn bộ Value trong nhân vật
     for _, v in pairs(player:GetDescendants()) do
         if (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Name == "Bounty" then
             return v.Value
         end
     end
-
     return 0
 end
-
--- ==========================================
 
 local function loadImageFromUrl(url)
     if not url or url == "" then return nil end
@@ -339,7 +324,18 @@ local function isSword(t) return (t.ToolTip and t.ToolTip:lower():find("sword"))
 local function isFruit(t) return t.Name:lower():find("fruit") or t:GetAttribute("FruitId") end
 
 local function autoHaki()
-    if tick() - lastHakiTime > 2 then lastHakiTime = tick(); pressKey("J", 0.1) end
+    if tick() - lastHakiTime > 2 then 
+        lastHakiTime = tick()
+        pressKey("J", 0.1) 
+    end
+end
+
+local function autoRace()
+    if not RACE_ENABLE then return end
+    if tick() - lastRaceTime > 3 then
+        lastRaceTime = tick()
+        pressKey("Y", 0.1)
+    end
 end
 
 local function autoEquipWeapon()
@@ -538,9 +534,6 @@ task.spawn(function()
     end
 end)
 
--- ==========================================
--- LOGIC TRACKER BOUNTY (THAY THẾ HOÀN TOÀN)
--- ==========================================
 task.spawn(function()
     lastBounty = getCurrentBounty()
     while task.wait(0.5) do
@@ -625,6 +618,7 @@ task.spawn(function()
             end
 
             autoHaki()
+            autoRace()  -- GỌI HÀM AUTO RACE Ở ĐÂY
             autoEquipWeapon()
 
             local target = (targetLock and targetLock.Character and targetLock.Character:FindFirstChild("HumanoidRootPart") and targetLock) or getNearestEnemy()
@@ -759,8 +753,6 @@ task.spawn(function()
                     end
                 end
 
-                if RACE_ENABLE then pressKey("Y", 0.1) end
-
                 if tHum.Health <= 0 and not killedCache[target] then
                     killedCache[target] = true
                     targetLock = nil
@@ -771,9 +763,6 @@ task.spawn(function()
     end
 end)
 
--- ==========================================
--- UI SETUP
--- ==========================================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "TesterAutoBountyUI"
 screenGui.ResetOnSpawn = false
@@ -904,4 +893,4 @@ task.spawn(function()
     end
 end)
 
-print("[AutoBounty] Brain Loaded (Deep Data Scan Applied)")
+print("[AutoBounty] Brain Loaded (Race V3/V4 Fixed, Melee Clean)")
