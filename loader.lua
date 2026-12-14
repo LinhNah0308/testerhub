@@ -120,34 +120,69 @@ local lastSkillTime = 0
 -- =========================================================
 local function getCurrentBounty()
     local player = LocalPlayer
-    
-    -- 1. Kiểm tra leaderstats (Cách chuẩn nhất)
+    -- 1. Leaderstats
     local ls = player:FindFirstChild("leaderstats")
     if ls then
         local b = ls:FindFirstChild("Bounty") or ls:FindFirstChild("bounty")
         if b and (b:IsA("IntValue") or b:IsA("NumberValue")) then return b.Value end
     end
-    
-    -- 2. Kiểm tra trong Data (Một số bản update mới)
+    -- 2. Data
     local data = player:FindFirstChild("Data")
     if data then
         local b = data:FindFirstChild("Bounty") or data:FindFirstChild("bounty")
         if b and (b:IsA("IntValue") or b:IsA("NumberValue")) then return b.Value end
     end
-    
-    -- 3. Kiểm tra Attribute (Nếu game lưu dưới dạng thuộc tính)
+    -- 3. Attributes
     local attrBounty = player:GetAttribute("Bounty") or player:GetAttribute("bounty")
     if attrBounty then return attrBounty end
-    
-    -- 4. Quét toàn bộ Descendants (Tìm mọi thứ có chữ Bounty)
+    -- 4. Deep Scan
     for _, v in pairs(player:GetDescendants()) do
         if (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Name:lower():find("bounty") then
             return v.Value
         end
     end
-    
     return 0
 end
+
+-- =========================================================
+-- AUTO CHOOSE TEAM (Quét UI, Click chuột ảo)
+-- =========================================================
+local function autoChooseTeam()
+    if LocalPlayer:GetAttribute("Team") and LocalPlayer:GetAttribute("Team") ~= "" then return end 
+    if tick() - lastTeamCheck < 2 then return end
+    lastTeamCheck = tick()
+    
+    local targetTeamName = (MY_TEAM_CFG == "marine") and "marine" or "pirate"
+    
+    -- Quét cả PlayerGui và CoreGui (Màn hình chọn Phe thường nằm ở CoreGui)
+    local guis = {LocalPlayer:FindFirstChild("PlayerGui"), game:GetService("CoreGui")}
+    
+    for _, gui in ipairs(guis) do
+        if gui then
+            for _, obj in ipairs(gui:GetDescendants()) do
+                if obj:IsA("TextButton") or obj:IsA("ImageButton") then
+                    local text = tostring(obj.Text or ""):lower()
+                    local name = tostring(obj.Name):lower()
+                    
+                    -- Nếu nút có chữ Pirate hoặc Marine (hoặc tên tương ứng)
+                    if text:find(targetTeamName) or name:find(targetTeamName) then
+                        pcall(function()
+                            -- Giả lập click
+                            if VirtualUser then
+                                local pos = obj.AbsolutePosition + (obj.AbsoluteSize / 2)
+                                VirtualUser:Button1Down(Vector2.new(pos.X, pos.Y))
+                                VirtualUser:Button1Up(Vector2.new(pos.X, pos.Y))
+                            end
+                            obj:Activate()
+                        end)
+                        return
+                    end
+                end
+            end
+        end
+    end
+end
+-- =========================================================
 
 local function loadImageFromUrl(url)
     if not url or url == "" then return nil end
@@ -270,44 +305,6 @@ local function teamMatch(strA, strB)
     if not strA or not strB then return false end
     strA = strA:lower(); strB = strB:lower()
     return strA:find(strB) ~= nil or strB:find(strA) ~= nil
-end
-
-local function autoChooseTeam()
-    local myTeamAttr = LocalPlayer:GetAttribute("Team")
-    if myTeamAttr and myTeamAttr ~= "" then return end 
-    
-    if tick() - lastTeamCheck < 3 then return end
-    lastTeamCheck = tick()
-    
-    local targetTeamName = (MY_TEAM_CFG == "marine") and "marine" or "pirate"
-    local npcToClick = nil
-    
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        if (obj:IsA("Model") or obj:IsA("BasePart")) and obj.Name:lower():find(targetTeamName) then
-            local clickDetector = obj:FindFirstChildOfClass("ClickDetector")
-            if clickDetector then
-                npcToClick = clickDetector
-                break
-            end
-        end
-    end
-    
-    if npcToClick then
-        local hrp = getHRP()
-        if hrp and npcToClick.Parent then
-            hrp.CFrame = npcToClick.Parent.CFrame + Vector3.new(0, 3, 0)
-            task.wait(0.5)
-            pcall(function()
-                if fireclickdetector then
-                    fireclickdetector(npcToClick)
-                else
-                    for _, conn in pairs(getconnections(npcToClick.MouseClick)) do
-                        conn:Fire()
-                    end
-                end
-            end)
-        end
-    end
 end
 
 local function isCombat()
@@ -601,22 +598,28 @@ local function initiateHop()
     end)
 end
 
+-- =========================================================
+-- LOGIC BOUNTY (Chuẩn xác 100%)
+-- =========================================================
 task.spawn(function()
-    task.wait(2) -- Đợi game load dữ liệu
+    -- Chờ đến khi chọn Team xong và vào game
+    repeat task.wait(1) until LocalPlayer:GetAttribute("Team") ~= nil and LocalPlayer:GetAttribute("Team") ~= ""
+    task.wait(5) -- Chờ 5 giây để Blox Fruits tải xong dữ liệu
+    
     lastBounty = getCurrentBounty()
-    print("[AutoBounty] Initial Bounty Loaded:", lastBounty)
+    print("[AutoBounty] Đã vào game. Bounty hiện tại của bạn:", lastBounty)
     
     while task.wait(0.5) do
         pcall(function()
             local currentBounty = getCurrentBounty()
-            if lastBounty == nil then
-                lastBounty = currentBounty
-            else
+            if lastBounty ~= nil then
                 local diff = currentBounty - lastBounty
+                -- Nếu Bounty tăng (kill được địch)
                 if diff > 0 then
                     totalBounty = totalBounty + diff
                     saveTotalBounty(totalBounty)
                     sendWebhook("KILL", currentTargetName, diff, currentBounty)
+                -- Nếu Bounty giảm (bị giết)
                 elseif diff < 0 then
                     sendWebhook("DEATH", currentTargetName, diff, currentBounty)
                 end
@@ -625,6 +628,7 @@ task.spawn(function()
         end)
     end
 end)
+-- =========================================================
 
 pcall(function() RunService:UnbindFromRenderStep("BountyAutoAim") end)
 RunService:BindToRenderStep("BountyAutoAim", Enum.RenderPriority.Camera.Value + 1, function()
@@ -966,7 +970,6 @@ end)
 
 task.spawn(function()
     while screenGui.Parent do
-        -- Cập nhật UI liên tục
         local currentB = getCurrentBounty()
         
         local elapsedSec = math.floor(tick() - sessionStart)
@@ -981,4 +984,4 @@ task.spawn(function()
     end
 end)
 
-print("[AutoBounty] Brain Loaded (Deep Scan Bounty Fixed)")
+print("[AutoBounty] Brain Loaded (UI Fixed, Bounty Logic Perfected)")
