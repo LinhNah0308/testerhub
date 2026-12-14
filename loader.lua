@@ -1,4 +1,4 @@
-local BRAIN_URL = "https://raw.githubusercontent.com/USER/REPO/main/brain_obf.lua"
+local BRAIN_URL = "https://raw.githubusercontent.com/LinhNah0308/testerhub/refs/heads/main/brain_obf.lua"
 
 pcall(function()
     game:GetService("StarterGui"):SetCore("SendNotification", {
