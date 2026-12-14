@@ -86,6 +86,7 @@ local RS_LOW_HP = num(RS_CFG["Low Health"] or RS_CFG.LowHealth, 4000)
 local CLICK_DELAY = num(S["Method Click"] and S["Method Click"]["Delay Click"], 0.3)
 local AIM_PRED = num(S["Aim Prediction"], 0.5)
 
+local USE_RANDOM_SKILL = S["Method Use Skill"] and S["Method Use Skill"]["Use Random"] == true
 local USE_NUMBER = S["Method Use Skill"] and S["Method Use Skill"]["Use Number"] == true
 local SPAM_DASH = S["Spam Dash"] == true
 local DODGE_SKILL = S["Dodge Skill Player"] == true
@@ -471,6 +472,11 @@ RunService:BindToRenderStep("BountyAutoAim", Enum.RenderPriority.Camera.Value + 
     Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, tHRP.Position)
 end)
 
+LocalPlayer.CharacterAdded:Connect(function(char)
+    task.wait(3)
+    enablePvP()
+end)
+
 task.spawn(function()
     while task.wait(0.1) do
         pcall(function()
@@ -668,7 +674,7 @@ screenGui.DisplayOrder = 999
 screenGui.Parent = game:GetService("CoreGui")
 
 local mainFrame = Instance.new("Frame")
-mainFrame.Size = UDim2.new(0, 450, 0, 300)
+mainFrame.Size = UDim2.new(0, 580, 0, 320)
 mainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
 mainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 mainFrame.BackgroundTransparency = 1
@@ -676,12 +682,13 @@ mainFrame.ClipsDescendants = true
 mainFrame.Parent = screenGui
 
 local mainCorner = Instance.new("UICorner")
-mainCorner.CornerRadius = UDim.new(0, 16)
+mainCorner.CornerRadius = UDim.new(0, 12)
 mainCorner.Parent = mainFrame
 
 local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(0, 170, 255)
+stroke.Color = Color3.fromRGB(0, 150, 255)
 stroke.Thickness = 2
+stroke.Transparency = 0.2
 stroke.Parent = mainFrame
 
 if USE_THEME_IMG then
@@ -696,68 +703,78 @@ if USE_THEME_IMG then
     img.Parent = mainFrame
     
     local imgCorner = Instance.new("UICorner")
-    imgCorner.CornerRadius = UDim.new(0, 16)
+    imgCorner.CornerRadius = UDim.new(0, 12)
     imgCorner.Parent = img
     
     local darkOverlay = Instance.new("Frame")
     darkOverlay.Size = UDim2.new(1, 0, 1, 0)
-    darkOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-    darkOverlay.BackgroundTransparency = 0.3
+    darkOverlay.BackgroundColor3 = Color3.fromRGB(5, 15, 30)
+    darkOverlay.BackgroundTransparency = 0.2
     darkOverlay.BorderSizePixel = 0
     darkOverlay.ZIndex = 1
     darkOverlay.Parent = mainFrame
     
     local overlayCorner = Instance.new("UICorner")
-    overlayCorner.CornerRadius = UDim.new(0, 16)
+    overlayCorner.CornerRadius = UDim.new(0, 12)
     overlayCorner.Parent = darkOverlay
 
     local uiGradient = Instance.new("UIGradient")
     uiGradient.Color = ColorSequence.new{
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(10, 15, 25)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(20, 30, 45)),
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 30, 70)),
+        ColorSequenceKeypoint.new(0.4, Color3.fromRGB(10, 40, 80)),
         ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 15, 25))
     }
-    uiGradient.Rotation = 90
+    uiGradient.Rotation = 0
     uiGradient.Transparency = NumberSequence.new{
-        NumberSequenceKeypoint.new(0, 0.3),
+        NumberSequenceKeypoint.new(0, 0.1),
         NumberSequenceKeypoint.new(0.5, 0.6),
-        NumberSequenceKeypoint.new(1, 0.3)
+        NumberSequenceKeypoint.new(1, 0.9)
     }
     uiGradient.Parent = darkOverlay
 else
     mainFrame.BackgroundColor3 = Color3.fromRGB(15, 25, 45)
-    mainFrame.BackgroundTransparency = 0.15
+    mainFrame.BackgroundTransparency = 0.1
 end
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, 0, 0, 50); title.Position = UDim2.new(0, 0, 0, 10)
-title.BackgroundTransparency = 1; title.Text = "Tester Auto Bounty"
-title.TextColor3 = Color3.fromRGB(255, 255, 255); title.Font = Enum.Font.GothamBold; title.TextSize = 26; title.ZIndex = 2; title.Parent = mainFrame
+title.Size = UDim2.new(1, -40, 0, 50); title.Position = UDim2.new(0, 20, 0, 15)
+title.BackgroundTransparency = 1; title.Text = "W-azure Auto Bounty"
+title.TextColor3 = Color3.fromRGB(255, 255, 255); title.Font = Enum.Font.GothamBold; title.TextSize = 28
+title.TextXAlignment = Enum.TextXAlignment.Left; title.ZIndex = 2; title.Parent = mainFrame
 
 local currentLabel = Instance.new("TextLabel")
-currentLabel.Size = UDim2.new(1, -40, 0, 30); currentLabel.Position = UDim2.new(0, 20, 0, 70)
+currentLabel.Size = UDim2.new(1, -40, 0, 30); currentLabel.Position = UDim2.new(0, 20, 0, 75)
 currentLabel.BackgroundTransparency = 1; currentLabel.Text = "Current Bounty: 0$"
-currentLabel.TextColor3 = Color3.fromRGB(200, 220, 255); currentLabel.Font = Enum.Font.Gotham
-currentLabel.TextSize = 19; currentLabel.TextXAlignment = Enum.TextXAlignment.Left; currentLabel.ZIndex = 2; currentLabel.Parent = mainFrame
+currentLabel.TextColor3 = Color3.fromRGB(200, 230, 255); currentLabel.Font = Enum.Font.Gotham
+currentLabel.TextSize = 20; currentLabel.TextXAlignment = Enum.TextXAlignment.Left; currentLabel.ZIndex = 2; currentLabel.Parent = mainFrame
 
 local totalLabel = Instance.new("TextLabel")
-totalLabel.Size = UDim2.new(1, -40, 0, 30); totalLabel.Position = UDim2.new(0, 20, 0, 110)
-totalLabel.BackgroundTransparency = 1; totalLabel.Text = "Total Bounty: 0$"
-totalLabel.TextColor3 = Color3.fromRGB(100, 255, 150); totalLabel.Font = Enum.Font.Gotham
-totalLabel.TextSize = 19; totalLabel.TextXAlignment = Enum.TextXAlignment.Left; totalLabel.ZIndex = 2; totalLabel.Parent = mainFrame
+totalLabel.Size = UDim2.new(1, -40, 0, 30); totalLabel.Position = UDim2.new(0, 20, 0, 115)
+totalLabel.BackgroundTransparency = 1; totalLabel.Text = "Bounty Earned: 0$"
+totalLabel.TextColor3 = Color3.fromRGB(200, 230, 255); totalLabel.Font = Enum.Font.Gotham
+totalLabel.TextSize = 20; totalLabel.TextXAlignment = Enum.TextXAlignment.Left; totalLabel.ZIndex = 2; totalLabel.Parent = mainFrame
 
 local targetLabel = Instance.new("TextLabel")
-targetLabel.Size = UDim2.new(1, -40, 0, 30); targetLabel.Position = UDim2.new(0, 20, 0, 150)
+targetLabel.Size = UDim2.new(1, -40, 0, 30); targetLabel.Position = UDim2.new(0, 20, 0, 155)
 targetLabel.BackgroundTransparency = 1; targetLabel.Text = "Target: None"
-targetLabel.TextColor3 = Color3.fromRGB(255, 200, 100); targetLabel.Font = Enum.Font.Gotham
-targetLabel.TextSize = 19; targetLabel.TextXAlignment = Enum.TextXAlignment.Left; targetLabel.ZIndex = 2; targetLabel.Parent = mainFrame
+targetLabel.TextColor3 = Color3.fromRGB(200, 230, 255); targetLabel.Font = Enum.Font.Gotham
+targetLabel.TextSize = 20; targetLabel.TextXAlignment = Enum.TextXAlignment.Left; targetLabel.ZIndex = 2; targetLabel.Parent = mainFrame
+
+local timeLabel = Instance.new("TextLabel")
+timeLabel.Size = UDim2.new(1, -40, 0, 30); timeLabel.Position = UDim2.new(0, 20, 0, 195)
+timeLabel.BackgroundTransparency = 1; timeLabel.Text = "Client Time Elapsed: 0h:0m:0s"
+timeLabel.TextColor3 = Color3.fromRGB(200, 230, 255); timeLabel.Font = Enum.Font.Gotham
+timeLabel.TextSize = 20; timeLabel.TextXAlignment = Enum.TextXAlignment.Left; timeLabel.ZIndex = 2; timeLabel.Parent = mainFrame
 
 local resetBtn = Instance.new("TextButton")
-resetBtn.Size = UDim2.new(0, 100, 0, 35); resetBtn.Position = UDim2.new(0, 20, 1, -50)
-resetBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60); resetBtn.Text = "Reset"
+resetBtn.Size = UDim2.new(0, 120, 0, 40); resetBtn.Position = UDim2.new(0, 20, 1, -55)
+resetBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255); resetBtn.BackgroundTransparency = 0.8
+resetBtn.Text = "Reset"
 resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255); resetBtn.Font = Enum.Font.GothamBold
-resetBtn.TextSize = 18; resetBtn.ZIndex = 2; resetBtn.Parent = mainFrame
+resetBtn.TextSize = 20; resetBtn.ZIndex = 2; resetBtn.Parent = mainFrame
+
 local btnCorner = Instance.new("UICorner"); btnCorner.CornerRadius = UDim.new(0, 8); btnCorner.Parent = resetBtn
+local btnStroke = Instance.new("UIStroke"); btnStroke.Color = Color3.fromRGB(255, 255, 255); btnStroke.Thickness = 1; btnStroke.Transparency = 0.5; btnStroke.Parent = resetBtn
 
 resetBtn.MouseButton1Click:Connect(function() 
     totalBounty = 0 
@@ -772,9 +789,17 @@ task.spawn(function()
             local b = ls:FindFirstChild("Bounty")
             if b then currentB = b.Value end
         end
+        
+        local elapsedSec = math.floor(tick() - sessionStart)
+        local timeStr = string.format("%dh:%dm:%ds", math.floor(elapsedSec/3600), math.floor((elapsedSec%3600)/60), elapsedSec%60)
+        
         currentLabel.Text = "Current Bounty: " .. formatNumber(currentB) .. "$"
-        totalLabel.Text = "Total Bounty: " .. formatNumber(totalBounty) .. "$"
+        totalLabel.Text = "Bounty Earned: " .. formatNumber(totalBounty) .. "$"
         targetLabel.Text = "Target: " .. currentTargetName
-        task.wait(0.3)
+        timeLabel.Text = "Client Time Elapsed: " .. timeStr
+        
+        task.wait(0.5)
     end
 end)
+
+print("[AutoBounty] Brain Loaded Successfully")
