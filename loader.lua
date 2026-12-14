@@ -70,6 +70,8 @@ local lastForceMelee = 0
 local originalWeapon = nil
 local lowHpDelayStart = 0
 local lastWebhookTime = 0
+local lastHakiTime = 0
+local currentWeaponName = ""
 
 local function num(v, default)
     local n = tonumber(v)
@@ -86,7 +88,6 @@ local RS_LOW_HP = num(RS_CFG["Low Health"] or RS_CFG.LowHealth, 4000)
 local CLICK_DELAY = num(S["Method Click"] and S["Method Click"]["Delay Click"], 0.3)
 local AIM_PRED = num(S["Aim Prediction"], 0.5)
 
-local USE_RANDOM_SKILL = S["Method Use Skill"] and S["Method Use Skill"]["Use Random"] == true
 local USE_NUMBER = S["Method Use Skill"] and S["Method Use Skill"]["Use Number"] == true
 local SPAM_DASH = S["Spam Dash"] == true
 local DODGE_SKILL = S["Dodge Skill Player"] == true
@@ -107,7 +108,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local Camera = workspace.CurrentCamera
 local LocalPlayer = Players.LocalPlayer
 
-local currentTween, lastClick, targetLock, targetSince = nil, 0, nil, 0
+local currentTween, flyBV, lastClick, targetLock, targetSince = nil, nil, 0, nil, 0
 local killedCache, lastBounty = {}, 0
 local lastServerHop, hopFailCount = 0, 0
 local sessionStart = tick()
@@ -143,9 +144,7 @@ pcall(function()
         local method = getnamecallmethod()
         if not checkcaller() then
             local mLower = tostring(method):lower()
-            if mLower == "kick" and (self == LocalPlayer or self == Players or self == game) then
-                return nil
-            end
+            if mLower == "kick" and (self == LocalPlayer or self == Players or self == game) then return nil end
         end
         return oldNamecall(self, ...)
     end)
@@ -162,42 +161,63 @@ local function getFruit(p)
     end
 end
 
-local function smoothTween(targetPos, speed)
+local function createHover()
     local hrp = getHRP()
     if not hrp then return end
+    if not flyBV then
+        flyBV = Instance.new("BodyVelocity")
+        flyBV.Name = "AutoBountyFly"
+        flyBV.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        flyBV.Velocity = Vector3.new(0, 0, 0)
+        flyBV.Parent = hrp
+    elseif flyBV.Parent ~= hrp then
+        flyBV.Parent = hrp
+    end
+end
+
+local function removeHover()
+    if flyBV then flyBV:Destroy() flyBV = nil end
+    local hum = getHum()
+    if hum then hum.PlatformStand = false end
+end
+
+local function smoothTween(targetPos, speed)
+    local hrp = getHRP()
+    local hum = getHum()
+    if not hrp then return end
+    if hum then hum.PlatformStand = true end
+    createHover()
     
     if currentTween then currentTween() currentTween = nil end
     
     local startPos = hrp.Position
     local distance = (startPos - targetPos).Magnitude
-    if distance < 3 then return end
+    if distance < 2 then return end
     
-    local direction = (targetPos - startPos).Unit
-    local duration = distance / (speed or TWEEN_SPEED)
-    local elapsed = 0
+    local steps = math.ceil(distance / 15)
+    local currentStep = 0
     
     local connection
-    connection = RunService.RenderStepped:Connect(function(dt)
-        if not getHRP() then 
-            connection:Disconnect()
-            return 
-        end
-        elapsed = elapsed + dt
-        local alpha = math.clamp(elapsed / duration, 0, 1)
-        local newPos = startPos:Lerp(targetPos, alpha)
-        
-        hrp.CFrame = CFrame.lookAt(newPos, newPos + direction)
-        
-        if alpha >= 1 then
-            connection:Disconnect()
+    connection = RunService.Heartbeat:Connect(function()
+        if not getHRP() or currentStep >= steps then
+            if connection then connection:Disconnect() end
             currentTween = nil
+            return
         end
+        
+        currentStep = currentStep + 1
+        local alpha = currentStep / steps
+        local newPos = startPos:Lerp(targetPos, alpha)
+        hrp.CFrame = CFrame.lookAt(newPos, newPos + hrp.CFrame.LookVector)
+        
+        if flyBV then flyBV.Velocity = Vector3.new(0,0,0) end
     end)
     currentTween = function() connection:Disconnect() end
 end
 
 local function stopTween()
     if currentTween then currentTween() currentTween = nil end
+    removeHover()
 end
 
 local function safeTeleport(targetPos)
@@ -236,7 +256,6 @@ end
 local function enablePvP()
     local state = LocalPlayer:GetAttribute("PvpState")
     if state == true then return end
-    
     pcall(function()
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         if pg then
@@ -247,7 +266,6 @@ local function enablePvP()
             end
         end
     end)
-    
     pcall(function()
         VirtualUser:Button1Down(Vector2.new(0,0))
         VirtualUser:Button1Up(Vector2.new(0,0))
@@ -296,7 +314,7 @@ local function hasFriendInServer()
     return false
 end
 
-local VK = { Z=90, X=88, C=67, V=86, F=70, Y=89, Q=81, P=80, ONE=49, TWO=50, THREE=51, FOUR=52, FIVE=53, SIX=54, SEVEN=55, EIGHT=56, NINE=57 }
+local VK = { Z=90, X=88, C=67, V=86, F=70, Y=89, Q=81, P=80, J=74, ONE=49, TWO=50, THREE=51, FOUR=52, FIVE=53, SIX=54, SEVEN=55, EIGHT=56, NINE=57 }
 local function pressKey(k, hold)
     hold = tonumber(hold) or 0.1
     local v = VK[k] or (type(k) == "number" and k or nil)
@@ -304,6 +322,69 @@ local function pressKey(k, hold)
     pcall(function()
         if keypress and keyrelease then keypress(v); task.wait(hold); keyrelease(v) end
     end)
+end
+
+local function isMelee(t) return (t.ToolTip and t.ToolTip:lower():find("melee")) or t.Name:match("Combat") or t:FindFirstChild("Punch") end
+local function isGun(t) return (t.ToolTip and t.ToolTip:lower():find("gun")) or t.Name:match("Gun") end
+local function isSword(t) return (t.ToolTip and t.ToolTip:lower():find("sword")) or t.Name:match("Sword") end
+local function isFruit(t) return t.Name:lower():find("fruit") or t:GetAttribute("FruitId") end
+
+local function autoHaki()
+    if tick() - lastHakiTime > 2 then
+        lastHakiTime = tick()
+        pressKey("J", 0.1)
+    end
+end
+
+local function autoEquipWeapon()
+    local char = getChar()
+    if not char then return end
+    local hum = getHum()
+    if not hum then return end
+    
+    local weaponOrder = {"Melee", "Blox Fruit", "Sword", "Gun"}
+    local targetWeapon = nil
+    
+    for _, weaponType in ipairs(weaponOrder) do
+        local cfg = S.Weapons[weaponType]
+        if cfg and cfg.Enable then
+            local searchIn = {char, LocalPlayer:FindFirstChild("Backpack")}
+            for _, container in ipairs(searchIn) do
+                if container then
+                    for _, tool in ipairs(container:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            local isMatch = false
+                            if weaponType == "Melee" and isMelee(tool) then isMatch = true
+                            elseif weaponType == "Gun" and isGun(tool) then isMatch = true
+                            elseif weaponType == "Sword" and isSword(tool) then isMatch = true
+                            elseif weaponType == "Blox Fruit" and isFruit(tool) then isMatch = true end
+                            
+                            if isMatch then targetWeapon = tool; break end
+                        end
+                    end
+                end
+                if targetWeapon then break end
+            end
+        end
+        if targetWeapon then break end
+    end
+    
+    if targetWeapon and getTool() ~= targetWeapon then
+        if targetWeapon.Parent ~= char then
+            hum:EquipTool(targetWeapon)
+            currentWeaponName = targetWeapon.Name
+        end
+    end
+end
+
+local function clickAllowed()
+    local t = getTool(); if not t then return false end
+    local M = S["Method Click"] or {}
+    if M["Click Melee"] and isMelee(t) then return true end
+    if M["Click Gun"] and isGun(t) then return true end
+    if M["Click Sword"] and isSword(t) then return true end
+    if M["Click Fruit"] and isFruit(t) then return true end
+    return false
 end
 
 local function isEnemy(p)
@@ -369,27 +450,16 @@ local function sendWebhook(action, targetName, diff, currentBounty)
     pcall(function() http({ Url = S.Webhook["Url Webhook"], Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode({ embeds = { embed } }) }) end)
 end
 
-local function isMelee(t) return (t.ToolTip and t.ToolTip:lower():find("melee")) or t.Name:match("Combat") or t:FindFirstChild("Punch") end
-local function isGun(t) return (t.ToolTip and t.ToolTip:lower():find("gun")) or t.Name:match("Gun") end
-local function isSword(t) return (t.ToolTip and t.ToolTip:lower():find("sword")) or t.Name:match("Sword") end
-local function isFruit(t) return t.Name:lower():find("fruit") or t:GetAttribute("FruitId") end
-
-local function clickAllowed()
-    local t = getTool(); if not t then return false end
-    local M = S["Method Click"] or {}
-    if M["Click Melee"] and isMelee(t) then return true end
-    if M["Click Gun"] and isGun(t) then return true end
-    if M["Click Sword"] and isSword(t) then return true end
-    if M["Click Fruit"] and isFruit(t) then return true end
-    return false
-end
-
 local function doSafeZone()
     if not SZ_ENABLE then return false end
     local h = getHum()
     if h and h.Health <= SZ_LOW_HP then
         local hrp = getHRP()
-        if hrp then safeTeleport(hrp.Position + Vector3.new(0, SZ_TP_Y, 0)); return true end
+        if hrp then 
+            stopTween()
+            safeTeleport(hrp.Position + Vector3.new(0, SZ_TP_Y, 0))
+            return true 
+        end
     end
     return false
 end
@@ -464,17 +534,18 @@ end)
 
 pcall(function() RunService:UnbindFromRenderStep("BountyAutoAim") end)
 RunService:BindToRenderStep("BountyAutoAim", Enum.RenderPriority.Camera.Value + 1, function()
-    if not targetLock then return end
+    if not targetLock or not targetLock.Character then return end
     local tChar = targetLock.Character
-    if not tChar then return end
     local tHRP = tChar:FindFirstChild("HumanoidRootPart")
+    local tHead = tChar:FindFirstChild("Head")
     if not tHRP then return end
-    Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, tHRP.Position)
-end)
-
-LocalPlayer.CharacterAdded:Connect(function(char)
-    task.wait(3)
-    enablePvP()
+    
+    local aimPart = tHead or tHRP
+    local aimPos = aimPart.Position + (tHRP.AssemblyLinearVelocity * AIM_PRED)
+    local camPos = Camera.CFrame.Position
+    local targetCF = CFrame.lookAt(camPos, aimPos)
+    
+    Camera.CFrame = Camera.CFrame:Lerp(targetCF, 0.4) 
 end)
 
 task.spawn(function()
@@ -520,6 +591,9 @@ task.spawn(function()
                     end
                 end
             end
+
+            autoHaki()
+            autoEquipWeapon()
 
             local target = (targetLock and targetLock.Character and targetLock.Character:FindFirstChild("HumanoidRootPart") and targetLock) or getNearestEnemy()
             if target ~= targetLock then targetLock, targetSince = target, tick(); currentTargetName = target and target.Name or "None"; lowHpDelayStart = 0 end
@@ -674,7 +748,7 @@ screenGui.DisplayOrder = 999
 screenGui.Parent = game:GetService("CoreGui")
 
 local mainFrame = Instance.new("Frame")
-mainFrame.Size = UDim2.new(0, 580, 0, 320)
+mainFrame.Size = UDim2.new(0, 725, 0, 400)
 mainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
 mainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 mainFrame.BackgroundTransparency = 1
@@ -682,7 +756,7 @@ mainFrame.ClipsDescendants = true
 mainFrame.Parent = screenGui
 
 local mainCorner = Instance.new("UICorner")
-mainCorner.CornerRadius = UDim.new(0, 12)
+mainCorner.CornerRadius = UDim.new(0, 16)
 mainCorner.Parent = mainFrame
 
 local stroke = Instance.new("UIStroke")
@@ -703,7 +777,7 @@ if USE_THEME_IMG then
     img.Parent = mainFrame
     
     local imgCorner = Instance.new("UICorner")
-    imgCorner.CornerRadius = UDim.new(0, 12)
+    imgCorner.CornerRadius = UDim.new(0, 16)
     imgCorner.Parent = img
     
     local darkOverlay = Instance.new("Frame")
@@ -715,7 +789,7 @@ if USE_THEME_IMG then
     darkOverlay.Parent = mainFrame
     
     local overlayCorner = Instance.new("UICorner")
-    overlayCorner.CornerRadius = UDim.new(0, 12)
+    overlayCorner.CornerRadius = UDim.new(0, 16)
     overlayCorner.Parent = darkOverlay
 
     local uiGradient = Instance.new("UIGradient")
@@ -737,43 +811,43 @@ else
 end
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -40, 0, 50); title.Position = UDim2.new(0, 20, 0, 15)
+title.Size = UDim2.new(1, -50, 0, 60); title.Position = UDim2.new(0, 25, 0, 20)
 title.BackgroundTransparency = 1; title.Text = "W-azure Auto Bounty"
-title.TextColor3 = Color3.fromRGB(255, 255, 255); title.Font = Enum.Font.GothamBold; title.TextSize = 28
+title.TextColor3 = Color3.fromRGB(255, 255, 255); title.Font = Enum.Font.GothamBold; title.TextSize = 34
 title.TextXAlignment = Enum.TextXAlignment.Left; title.ZIndex = 2; title.Parent = mainFrame
 
 local currentLabel = Instance.new("TextLabel")
-currentLabel.Size = UDim2.new(1, -40, 0, 30); currentLabel.Position = UDim2.new(0, 20, 0, 75)
+currentLabel.Size = UDim2.new(1, -50, 0, 35); currentLabel.Position = UDim2.new(0, 25, 0, 90)
 currentLabel.BackgroundTransparency = 1; currentLabel.Text = "Current Bounty: 0$"
 currentLabel.TextColor3 = Color3.fromRGB(200, 230, 255); currentLabel.Font = Enum.Font.Gotham
-currentLabel.TextSize = 20; currentLabel.TextXAlignment = Enum.TextXAlignment.Left; currentLabel.ZIndex = 2; currentLabel.Parent = mainFrame
+currentLabel.TextSize = 24; currentLabel.TextXAlignment = Enum.TextXAlignment.Left; currentLabel.ZIndex = 2; currentLabel.Parent = mainFrame
 
 local totalLabel = Instance.new("TextLabel")
-totalLabel.Size = UDim2.new(1, -40, 0, 30); totalLabel.Position = UDim2.new(0, 20, 0, 115)
+totalLabel.Size = UDim2.new(1, -50, 0, 35); totalLabel.Position = UDim2.new(0, 25, 0, 140)
 totalLabel.BackgroundTransparency = 1; totalLabel.Text = "Bounty Earned: 0$"
 totalLabel.TextColor3 = Color3.fromRGB(200, 230, 255); totalLabel.Font = Enum.Font.Gotham
-totalLabel.TextSize = 20; totalLabel.TextXAlignment = Enum.TextXAlignment.Left; totalLabel.ZIndex = 2; totalLabel.Parent = mainFrame
+totalLabel.TextSize = 24; totalLabel.TextXAlignment = Enum.TextXAlignment.Left; totalLabel.ZIndex = 2; totalLabel.Parent = mainFrame
 
 local targetLabel = Instance.new("TextLabel")
-targetLabel.Size = UDim2.new(1, -40, 0, 30); targetLabel.Position = UDim2.new(0, 20, 0, 155)
+targetLabel.Size = UDim2.new(1, -50, 0, 35); targetLabel.Position = UDim2.new(0, 25, 0, 190)
 targetLabel.BackgroundTransparency = 1; targetLabel.Text = "Target: None"
 targetLabel.TextColor3 = Color3.fromRGB(200, 230, 255); targetLabel.Font = Enum.Font.Gotham
-targetLabel.TextSize = 20; targetLabel.TextXAlignment = Enum.TextXAlignment.Left; targetLabel.ZIndex = 2; targetLabel.Parent = mainFrame
+targetLabel.TextSize = 24; targetLabel.TextXAlignment = Enum.TextXAlignment.Left; targetLabel.ZIndex = 2; targetLabel.Parent = mainFrame
 
 local timeLabel = Instance.new("TextLabel")
-timeLabel.Size = UDim2.new(1, -40, 0, 30); timeLabel.Position = UDim2.new(0, 20, 0, 195)
+timeLabel.Size = UDim2.new(1, -50, 0, 35); timeLabel.Position = UDim2.new(0, 25, 0, 240)
 timeLabel.BackgroundTransparency = 1; timeLabel.Text = "Client Time Elapsed: 0h:0m:0s"
 timeLabel.TextColor3 = Color3.fromRGB(200, 230, 255); timeLabel.Font = Enum.Font.Gotham
-timeLabel.TextSize = 20; timeLabel.TextXAlignment = Enum.TextXAlignment.Left; timeLabel.ZIndex = 2; timeLabel.Parent = mainFrame
+timeLabel.TextSize = 24; timeLabel.TextXAlignment = Enum.TextXAlignment.Left; timeLabel.ZIndex = 2; timeLabel.Parent = mainFrame
 
 local resetBtn = Instance.new("TextButton")
-resetBtn.Size = UDim2.new(0, 120, 0, 40); resetBtn.Position = UDim2.new(0, 20, 1, -55)
+resetBtn.Size = UDim2.new(0, 150, 0, 50); resetBtn.Position = UDim2.new(0, 25, 1, -70)
 resetBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255); resetBtn.BackgroundTransparency = 0.8
 resetBtn.Text = "Reset"
 resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255); resetBtn.Font = Enum.Font.GothamBold
-resetBtn.TextSize = 20; resetBtn.ZIndex = 2; resetBtn.Parent = mainFrame
+resetBtn.TextSize = 24; resetBtn.ZIndex = 2; resetBtn.Parent = mainFrame
 
-local btnCorner = Instance.new("UICorner"); btnCorner.CornerRadius = UDim.new(0, 8); btnCorner.Parent = resetBtn
+local btnCorner = Instance.new("UICorner"); btnCorner.CornerRadius = UDim.new(0, 10); btnCorner.Parent = resetBtn
 local btnStroke = Instance.new("UIStroke"); btnStroke.Color = Color3.fromRGB(255, 255, 255); btnStroke.Thickness = 1; btnStroke.Transparency = 0.5; btnStroke.Parent = resetBtn
 
 resetBtn.MouseButton1Click:Connect(function() 
@@ -802,4 +876,4 @@ task.spawn(function()
     end
 end)
 
-print("[AutoBounty] Brain Loaded Successfully")
+print("[AutoBounty] Brain Loaded (Hover & Aim Fixed, UI Scaled, Full Update)")
