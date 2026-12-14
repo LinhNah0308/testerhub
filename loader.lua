@@ -41,15 +41,10 @@ local FILE_THEME = FOLDER_NAME .. "/ThemeURL.txt"
 local FILE_BOUNTY = FOLDER_NAME .. "/TotalBounty.txt"
 local FILE_IMG = FOLDER_NAME .. "/theme_img.png"
 
-if makefolder and not isfolder(FOLDER_NAME) then
-    pcall(makefolder, FOLDER_NAME)
-end
-
+if makefolder and not isfolder(FOLDER_NAME) then pcall(makefolder, FOLDER_NAME) end
 if isfile and isfile(FILE_THEME) then
     local success, content = pcall(readfile, FILE_THEME)
-    if success and content and content ~= "" then
-        THEME_URL = content
-    end
+    if success and content and content ~= "" then THEME_URL = content end
 elseif THEME_URL and THEME_URL ~= "" then
     pcall(writefile, FILE_THEME, THEME_URL)
 end
@@ -57,21 +52,12 @@ end
 local totalBounty = 0
 if isfile and isfile(FILE_BOUNTY) then
     local success, content = pcall(readfile, FILE_BOUNTY)
-    if success and tonumber(content) then
-        totalBounty = tonumber(content)
-    end
+    if success and tonumber(content) then totalBounty = tonumber(content) end
 end
+local function saveTotalBounty(val) if writefile then pcall(writefile, FILE_BOUNTY, tostring(val)) end end
 
-local function saveTotalBounty(val)
-    if writefile then pcall(writefile, FILE_BOUNTY, tostring(val)) end
-end
-
-local lastForceMelee = 0
-local originalWeapon = nil
-local lowHpDelayStart = 0
-local lastWebhookTime = 0
-local lastHakiTime = 0
-local currentWeaponName = ""
+local lastForceMelee, originalWeapon, lowHpDelayStart, lastWebhookTime, lastHakiTime = 0, nil, 0, 0, 0
+local lastHitboxCheck = 0
 
 local function num(v, default)
     local n = tonumber(v)
@@ -100,7 +86,6 @@ local REGION_CODE = {
 }
 
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local TeleportService = game:GetService("TeleportService")
@@ -124,6 +109,40 @@ local pvpCache = {}
 local lastPvpCacheUpdate = 0
 local lastSkillTime = 0
 
+-- ==========================================
+-- HÀM DEEP SCAN: TÌM BOUNTY TRONG MỌI NGÓC NGÁCH
+-- ==========================================
+local function getCurrentBounty()
+    local player = LocalPlayer
+    
+    -- 1. Check leaderstats (Cách cũ)
+    local ls = player:FindFirstChild("leaderstats")
+    if ls and ls:FindFirstChild("Bounty") then return ls.Bounty.Value end
+    
+    -- 2. Check folder Data (Cách mới của Blox Fruits)
+    local data = player:FindFirstChild("Data")
+    if data and data:FindFirstChild("Bounty") then return data.Bounty.Value end
+    
+    -- 3. Check folder Stats
+    local stats = player:FindFirstChild("Stats")
+    if stats and stats:FindFirstChild("Bounty") then return stats.Bounty.Value end
+
+    -- 4. Check Attributes (Lưu trên Player)
+    local attrBounty = player:GetAttribute("Bounty")
+    if attrBounty then return attrBounty end
+
+    -- 5. Deep Scan toàn bộ Value trong nhân vật
+    for _, v in pairs(player:GetDescendants()) do
+        if (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Name == "Bounty" then
+            return v.Value
+        end
+    end
+
+    return 0
+end
+
+-- ==========================================
+
 local function loadImageFromUrl(url)
     if not url or url == "" then return nil end
     if url:match("^rbxassetid://") then return url end
@@ -132,8 +151,7 @@ local function loadImageFromUrl(url)
     if not success or not response then return nil end
     local writeSuccess = pcall(function() writefile(FILE_IMG, response) end)
     if not writeSuccess then return nil end
-    local getasset = getcustomasset or getsynasset
-    local ok, assetId = pcall(getasset, FILE_IMG)
+    local ok, assetId = pcall(getcustomasset or getsynasset, FILE_IMG)
     if ok then return assetId end
     return nil
 end
@@ -162,8 +180,7 @@ local function getFruit(p)
 end
 
 local function createHover()
-    local hrp = getHRP()
-    if not hrp then return end
+    local hrp = getHRP(); if not hrp then return end
     if not flyBV then
         flyBV = Instance.new("BodyVelocity")
         flyBV.Name = "AutoBountyFly"
@@ -177,13 +194,11 @@ end
 
 local function removeHover()
     if flyBV then flyBV:Destroy() flyBV = nil end
-    local hum = getHum()
-    if hum then hum.PlatformStand = false end
+    local hum = getHum(); if hum then hum.PlatformStand = false end
 end
 
 local function smoothTween(targetPos, speed)
-    local hrp = getHRP()
-    local hum = getHum()
+    local hrp = getHRP(); local hum = getHum()
     if not hrp then return end
     if hum then hum.PlatformStand = true end
     createHover()
@@ -194,7 +209,7 @@ local function smoothTween(targetPos, speed)
     local distance = (startPos - targetPos).Magnitude
     if distance < 2 then return end
     
-    local steps = math.ceil(distance / 15)
+    local steps = math.ceil(distance / 12.5)
     local currentStep = 0
     
     local connection
@@ -204,12 +219,10 @@ local function smoothTween(targetPos, speed)
             currentTween = nil
             return
         end
-        
         currentStep = currentStep + 1
         local alpha = currentStep / steps
         local newPos = startPos:Lerp(targetPos, alpha)
         hrp.CFrame = CFrame.lookAt(newPos, newPos + hrp.CFrame.LookVector)
-        
         if flyBV then flyBV.Velocity = Vector3.new(0,0,0) end
     end)
     currentTween = function() connection:Disconnect() end
@@ -222,13 +235,13 @@ end
 
 local function safeTeleport(targetPos)
     stopTween()
-    local hrp = getHRP()
-    if not hrp then return end
+    local hrp = getHRP(); if not hrp then return end
     local distance = (hrp.Position - targetPos).Magnitude
-    if distance < 100 then
+    
+    if distance < 50 then
         hrp.CFrame = CFrame.new(targetPos)
     else
-        local steps = math.ceil(distance / 100)
+        local steps = math.ceil(distance / 50)
         for i = 1, steps do
             if not getHRP() then break end
             local alpha = i / steps
@@ -274,10 +287,7 @@ end
 
 local function isPvpEnabled(p)
     if not PVP_ONLY then return true end
-    if tick() - lastPvpCacheUpdate > 2 then
-        pvpCache = {}
-        lastPvpCacheUpdate = tick()
-    end
+    if tick() - lastPvpCacheUpdate > 2 then pvpCache = {}; lastPvpCacheUpdate = tick() end
     if pvpCache[p] ~= nil then return pvpCache[p] end
 
     local isPvp = false
@@ -285,7 +295,6 @@ local function isPvpEnabled(p)
     pcall(function()
         local attr1 = p:GetAttribute("PvpState")
         if attr1 ~= nil then isPvp = attr1; foundInfo = true return end
-        
         local pg = p:FindFirstChild("PlayerGui")
         if pg then
             local main = pg:FindFirstChild("Main")
@@ -330,18 +339,11 @@ local function isSword(t) return (t.ToolTip and t.ToolTip:lower():find("sword"))
 local function isFruit(t) return t.Name:lower():find("fruit") or t:GetAttribute("FruitId") end
 
 local function autoHaki()
-    if tick() - lastHakiTime > 2 then
-        lastHakiTime = tick()
-        pressKey("J", 0.1)
-    end
+    if tick() - lastHakiTime > 2 then lastHakiTime = tick(); pressKey("J", 0.1) end
 end
 
 local function autoEquipWeapon()
-    local char = getChar()
-    if not char then return end
-    local hum = getHum()
-    if not hum then return end
-    
+    local char, hum = getChar(), getHum(); if not char or not hum then return end
     local weaponOrder = {"Melee", "Blox Fruit", "Sword", "Gun"}
     local targetWeapon = nil
     
@@ -372,7 +374,6 @@ local function autoEquipWeapon()
     if targetWeapon and getTool() ~= targetWeapon then
         if targetWeapon.Parent ~= char then
             hum:EquipTool(targetWeapon)
-            currentWeaponName = targetWeapon.Name
         end
     end
 end
@@ -385,6 +386,29 @@ local function clickAllowed()
     if M["Click Sword"] and isSword(t) then return true end
     if M["Click Fruit"] and isFruit(t) then return true end
     return false
+end
+
+local function applyHitboxToTarget(tChar)
+    local hrp = tChar:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    
+    local sphere = hrp:FindFirstChild("AutoBountyHitbox")
+    if not sphere then
+        sphere = Instance.new("Part")
+        sphere.Name = "AutoBountyHitbox"
+        sphere.Shape = Enum.PartType.Ball
+        sphere.Size = Vector3.new(25, 25, 25) 
+        sphere.Transparency = 1
+        sphere.CanCollide = false
+        sphere.CanQuery = false
+        sphere.Massless = true
+        
+        local weld = Instance.new("WeldConstraint")
+        weld.Part0 = hrp
+        weld.Part1 = sphere
+        weld.Parent = sphere
+        sphere.Parent = hrp
+    end
 end
 
 local function isEnemy(p)
@@ -514,22 +538,27 @@ task.spawn(function()
     end
 end)
 
+-- ==========================================
+-- LOGIC TRACKER BOUNTY (THAY THẾ HOÀN TOÀN)
+-- ==========================================
 task.spawn(function()
-    local ls = LocalPlayer:WaitForChild("leaderstats", 15); if not ls then return end
-    local b = ls:WaitForChild("Bounty", 10); if not b then return end
-    lastBounty = b.Value
-    b:GetPropertyChangedSignal("Value"):Connect(function()
-        local newBounty = b.Value
-        local diff = newBounty - lastBounty
-        if diff > 0 then
-            totalBounty = totalBounty + diff
-            saveTotalBounty(totalBounty)
-            sendWebhook("KILL", currentTargetName, diff, newBounty)
-        elseif diff < 0 then
-            sendWebhook("DEATH", currentTargetName, diff, newBounty)
-        end
-        lastBounty = newBounty
-    end)
+    lastBounty = getCurrentBounty()
+    while task.wait(0.5) do
+        pcall(function()
+            local currentBounty = getCurrentBounty()
+            local diff = currentBounty - lastBounty
+            
+            if diff > 0 then
+                totalBounty = totalBounty + diff
+                saveTotalBounty(totalBounty)
+                sendWebhook("KILL", currentTargetName, diff, currentBounty)
+            elseif diff < 0 then
+                sendWebhook("DEATH", currentTargetName, diff, currentBounty)
+            end
+            
+            lastBounty = currentBounty
+        end)
+    end
 end)
 
 pcall(function() RunService:UnbindFromRenderStep("BountyAutoAim") end)
@@ -570,13 +599,16 @@ task.spawn(function()
             if SAFE_MODE then
                 local maxHP = hum.MaxHealth
                 local recoverHP = maxHP * (SAFE_MAX_PERCENT / 100)
+                
                 if not inSafeMode and hum.Health <= SAFE_MIN_HP then
                     inSafeMode = true
                     safeModePos = getHRP().Position
+                    targetLock = nil 
                     stopTween()
                     safeTeleport(safeModePos + Vector3.new(0, 20000, 0))
                     lastSafeTick = tick()
                 end
+                
                 if inSafeMode then
                     if hum.Health >= recoverHP then
                         inSafeMode = false
@@ -587,7 +619,7 @@ task.spawn(function()
                         if targetLock then targetSince = targetSince + paused end
                         lastSafeTick = tick()
                         safeTeleport(safeModePos + Vector3.new(0, 20000, 0))
-                        return
+                        return 
                     end
                 end
             end
@@ -611,6 +643,8 @@ task.spawn(function()
             local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
             local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
             if not tHRP or not tHum then targetLock = nil; currentTargetName = "None"; return end
+
+            applyHitboxToTarget(tChar)
 
             local myHRP = getHRP()
             if not myHRP then return end
@@ -647,7 +681,6 @@ task.spawn(function()
                 local now = tick()
                 local tool = getTool()
                 local tHpPercent = (tHum.Health / tHum.MaxHealth) * 100
-                
                 local isTargetLowHp = STOP_ATTACK and (tHpPercent <= STOP_ATTACK_HP)
 
                 if not isTargetLowHp then
@@ -658,10 +691,7 @@ task.spawn(function()
                             for _, v in ipairs(char:GetChildren()) do
                                 if v:IsA("Tool") and isMelee(v) then melee = v; break end
                             end
-                            if melee then
-                                hum:EquipTool(melee)
-                                lastForceMelee = now
-                            end
+                            if melee then hum:EquipTool(melee); lastForceMelee = now end
                         end
                     elseif originalWeapon and (now - lastForceMelee > 0.5) then
                         if tool and isMelee(tool) then
@@ -741,6 +771,9 @@ task.spawn(function()
     end
 end)
 
+-- ==========================================
+-- UI SETUP
+-- ==========================================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "TesterAutoBountyUI"
 screenGui.ResetOnSpawn = false
@@ -857,12 +890,7 @@ end)
 
 task.spawn(function()
     while screenGui.Parent do
-        local ls = LocalPlayer:FindFirstChild("leaderstats")
-        local currentB = 0
-        if ls then
-            local b = ls:FindFirstChild("Bounty")
-            if b then currentB = b.Value end
-        end
+        local currentB = getCurrentBounty()
         
         local elapsedSec = math.floor(tick() - sessionStart)
         local timeStr = string.format("%dh:%dm:%ds", math.floor(elapsedSec/3600), math.floor((elapsedSec%3600)/60), elapsedSec%60)
@@ -876,4 +904,4 @@ task.spawn(function()
     end
 end)
 
-print("[AutoBounty] Brain Loaded (Hover & Aim Fixed, UI Scaled, Full Update)")
+print("[AutoBounty] Brain Loaded (Deep Data Scan Applied)")
